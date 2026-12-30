@@ -51,6 +51,15 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.assistant-book-answer {
+  padding: .75rem 1rem;
+  border: 1px solid #dbe6df;
+  border-radius: 10px;
+  margin: .6rem 0 1rem;
+}
+.assistant-book-answer h3 {
+  margin: .1rem 0 .6rem;
+}
 @media (max-width: 850px) {
   .assistant .assistant-columns {
     grid-template-columns: minmax(0, 1fr);

@@ -1,10 +1,16 @@
 import {useEffect, useState} from 'react';
 import './assistant.css';
+import {ratingLabel, type Rating} from './reviews';
 
 type Mode = 'catalogue' | 'papers' | 'analysis';
 type Request = <T>(path: string, data?: unknown) => Promise<T>;
 type Hit = {id: string; title: string; author: string; location: string; available: number};
-type Catalogue = {answer: string; keyword: string; items: Hit[]; mode: string; notice?: string};
+type CatalogueDetails = {
+  title: string; rating: Rating; synopsis: string | null; synopsis_label: string | null;
+  review_question: boolean; comments_requested: boolean; comment_count: number; interpretation: string;
+  sources: {label: string; text: string}[];
+};
+type Catalogue = {answer: string; keyword: string; items: Hit[]; mode: string; notice?: string; details?: CatalogueDetails | null};
 type LibraryDoc = {id: string; name: string; pages: number};
 type Evidence = {source: number; name: string; page: number; text: string};
 type PaperAnswer = {answer: string; sources: Evidence[]; mode: string; notice?: string};
@@ -26,15 +32,17 @@ function asBase64(file: File) {
   });
 }
 
-export function Assistant({api, circulate}: {
+export function Assistant({api, circulate, openBook}: {
   api: Request;
   circulate: (item: Hit) => Promise<boolean>;
+  openBook: (id: string) => void;
 }) {
   const [mode, setMode] = useState<Mode>('catalogue');
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [query, setQuery] = useState('');
   const [catalogue, setCatalogue] = useState<Catalogue | null>(null);
+  const [bookContext, setBookContext] = useState<Hit | null>(null);
   const [acted, setActed] = useState<string[]>([]);
   const [documents, setDocuments] = useState<LibraryDoc[]>([]);
   const [upload, setUpload] = useState<File | null>(null);
@@ -92,7 +100,7 @@ export function Assistant({api, circulate}: {
 
   return <div className="assistant">
     <section className="page-heading">
-      <div><h1>AI 助手</h1><p>查实时馆藏、按原文证据问答，或分析 CSV 和笔记。</p></div>
+      <div><h1>AI 助手</h1><p>查馆藏、问图书简介和书评，或检索文献、分析数据。</p></div>
     </section>
     <nav className="toolbar assistant-modes" aria-label="助手功能">
       {modes.map(tab => <button key={tab.id} type="button" disabled={busy}
@@ -104,19 +112,43 @@ export function Assistant({api, circulate}: {
     {mode === 'catalogue' && <section className="panel assistant-panel">
       <form onSubmit={e => {e.preventDefault(); void run('正在查询馆藏…', async () => {
         setCatalogue(null);
-        setCatalogue(await api<Catalogue>('assistant/catalogue', {question: query}));
+        const result = await api<Catalogue>('assistant/catalogue', {question: query, book_id: bookContext?.id});
+        setCatalogue(result);
+        if (result.items.length === 1) setBookContext(result.items[0]);
         setActed([]);
       })}}>
-        <label>查书问题<textarea value={query} onChange={e => setQuery(e.target.value)}
-          maxLength={300} required rows={2} placeholder="例如：《红楼梦》现在能借吗？"/></label>
-        <div className="toolbar"><button className="primary" disabled={busy}>查找馆藏</button>
-          <button type="button" disabled={busy} onClick={() => setQuery('《红楼梦》现在能借吗？')}>填入示例</button></div>
+        {bookContext && <div className="toolbar"><span className="badge">正在了解《{bookContext.title}》</span>
+          <button type="button" disabled={busy} onClick={() => setBookContext(null)}>清除图书上下文</button></div>}
+        <label>图书问题<textarea value={query} onChange={e => setQuery(e.target.value)}
+          maxLength={300} required rows={2} placeholder="例如：《红楼梦》讲什么，大家评分怎么样？"/></label>
+        <div className="toolbar"><button className="primary" disabled={busy}>询问图书</button>
+          <button type="button" disabled={busy} onClick={() => setQuery('《红楼梦》讲了什么，大家评分怎么样，现在能借吗？')}>填入示例</button></div>
       </form>
       {catalogue && <div>
         <p className="rule-note">{catalogue.mode === 'tool-search' ? '模型工具调用' : '本地检索'} · 查询词：{catalogue.keyword}</p>
+        {catalogue.details && <section className="assistant-book-answer">
+          <h3>《{catalogue.details.title}》</h3>
+          {catalogue.details.synopsis && <p className="assistant-text">
+            {catalogue.details.synopsis_label ? `${catalogue.details.synopsis_label} · ` : ''}
+            {catalogue.details.synopsis}
+          </p>}
+          {catalogue.details.review_question && <p className="rule-note">
+            {ratingLabel(catalogue.details.rating)}
+            {catalogue.details.comments_requested && catalogue.details.comment_count === 0 && ' · 暂无读后感'}
+          </p>}
+          {catalogue.details.interpretation && <p className="assistant-text">{catalogue.details.interpretation}</p>}
+          {catalogue.details.sources.map((item, index) => <details className="assistant-detail" key={item.label}>
+            <summary>[{index + 1}] {item.label}</summary><p className="assistant-text">{item.text}</p>
+          </details>)}
+        </section>}
         <p>{catalogue.answer}</p>{catalogue.notice && <p className="muted">{catalogue.notice}</p>}
         {catalogue.items.map(item => <div key={item.id} className="task-row assistant-row">
-          <div><b>{item.title}</b><p>{item.author} · {item.location || '待编目'} · {item.available ? `当前可借 ${item.available} 册` : '可预约'}</p></div>
+          <div><button type="button" className="title-link" onClick={() => openBook(item.id)}>{item.title}</button>
+            <p>{item.author} · {item.location || '待编目'} · {item.available ? `当前可借 ${item.available} 册` : '可预约'}</p>
+            {catalogue.items.length > 1 && <button type="button" onClick={() => {
+              setBookContext(item); setQuery('这本书讲了什么，大家怎么看？');
+            }}>追问这本书</button>}
+          </div>
           <button disabled={busy || acted.includes(item.id)} onClick={() => void run('正在核对借阅规则…', async () => {
             if (await circulate(item)) {
               setActed(previous => [...previous, item.id]);

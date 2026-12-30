@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.getenv('LIBRARY_DB', str(ROOT / 'library.db')))
-app = FastAPI(title='知序图书馆 API', version='2.2.0')
+app = FastAPI(title='知序图书馆 API', version='0.2.0')
 sessions = {}
 @contextmanager
 def connect():
@@ -205,7 +205,9 @@ def ask(data:Question,request:Request):
     except Exception: raise HTTPException(502,'模型服务暂不可用，请检查配置；图书管理功能不受影响')
     return {'answer':answer,'items':context['items'],'mode':'retrieval-augmented'}
 
+from reviews import setup_reviews
 from assistant import setup_assistant
+setup_reviews(app,connect,current)
 setup_assistant(app,connect,current)
 
 DIST=ROOT.parent/'frontend'/'dist'

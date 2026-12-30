@@ -6,6 +6,53 @@ from fastapi.testclient import TestClient
 from main import app, connect
 
 
+def test_book_reviews_and_grounded_answers(monkeypatch):
+    for name in ('DEEPSEEK_API_KEY', 'LLM_API_KEY'):
+        monkeypatch.delenv(name, raising=False)
+    guest, first, second = (TestClient(app) for _ in range(3))
+    book_id = '9787020002207'
+    route = f'/api/books/{book_id}/reviews'
+    assert guest.get(route).status_code == 401
+    for client, username in ((first, 'review-first'), (second, 'review-second')):
+        assert client.post('/api/register', json={'name': username, 'password': 'Password123'}).is_success
+    assert first.get(route).json()['rating'] == {'count': 0, 'average': None}
+    assert first.put(route + '/me', json={'rating': 6, 'comment': '无效'}).status_code == 422
+    assert first.put(route + '/me', json={'rating': 5, 'comment': '家族兴衰的部分很精彩。'}).is_success
+    assert second.put(route + '/me', json={'rating': 3, 'comment': '前几回人物比较多。'}).is_success
+    assert first.get(route).json()['rating'] == {'count': 2, 'average': 4.0}
+    assert first.put(route + '/me', json={'rating': 4, 'comment': '家族兴衰的部分很精彩。'}).is_success
+    assert first.get(route).json()['rating'] == {'count': 2, 'average': 3.5}
+    result = first.post('/api/assistant/catalogue', json={
+        'question': '红楼梦主要讲了一个什么故事，大家评分怎么样，能借吗？'
+    }).json()
+    assert result['items'][0]['id'] == book_id
+    assert result['items'][0]['available'] == 3
+    assert '贾宝玉' in result['details']['synopsis']
+    assert result['details']['rating'] == {'count': 2, 'average': 3.5}
+    follow = second.post('/api/assistant/catalogue', json={'question':'大家怎么看？','book_id':book_id}).json()
+    assert follow['details']['review_question'] is True
+    assert any('人物比较多' in item['text'] for item in follow['details']['sources'])
+    from assistant import DeepSeek
+    monkeypatch.setenv('DEEPSEEK_API_KEY', 'test-key')
+
+    def summarize(self, messages):
+        assert 'review-second' not in messages[-1]['content']
+        assert '人物比较多' in messages[-1]['content']
+        return {'content': '有读者提到前几回出场人物较多 [1]。'}
+
+    monkeypatch.setattr(DeepSeek, 'complete', summarize)
+    response = first.post('/api/assistant/catalogue', json={'question':'大家怎么看？','book_id':book_id}).json()
+    assert response['details']['interpretation'].endswith('[1]。')
+    monkeypatch.setattr(DeepSeek, 'complete', lambda *args: {'content': '找不到实际来源 [99]。'})
+    response = first.post('/api/assistant/catalogue', json={'question':'大家怎么看？','book_id':book_id}).json()
+    assert response['details']['interpretation'] == ''
+    assert second.delete(route + '/me').is_success
+    remaining = first.get(route).json()
+    assert remaining['mine']['rating'] == 4
+    assert remaining['rating'] == {'count': 1, 'average': 4.0}
+    assert len(remaining['items']) == 1
+
+
 def test_assistant_catalogue_and_reservations(monkeypatch):
     from assistant import DeepSeek
 
